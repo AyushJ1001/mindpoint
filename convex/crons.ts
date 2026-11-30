@@ -14,13 +14,14 @@ crons.interval(
   {},
 );
 
-// Reconcile scheduled offer campaigns onto courses every five minutes. This is
-// what makes a campaign start and expire without a deploy: the run writes the
-// offer while the window is open and clears it afterwards, so the standard fee
-// comes back on its own.
+// Safety net for offer campaigns. Each reconciliation books the next one at the
+// exact moment a campaign starts or ends, so this daily run only matters if
+// that chain is ever broken (a deploy that drops the scheduled job, say). It
+// was every five minutes until that alone read 2.2 GB in a month and got the
+// free-plan deployment disabled.
 crons.interval(
   "reconcile offer campaigns",
-  { minutes: 5 },
+  { hours: 24 },
   internal.promoCampaigns.reconcileCampaigns,
   {},
 );

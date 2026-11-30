@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 import { internalMutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
@@ -7,6 +8,7 @@ import { createAdminAuditLog } from "./adminAudit";
 import { OfferOccasion } from "./schema";
 import {
   OCCASION_LABEL,
+  nextCampaignBoundary,
   pickCampaignForCourse,
   planReconciliation,
   priceWithDiscount,
@@ -18,10 +20,11 @@ import {
 // Scheduled offer campaigns.
 //
 // A campaign is enabled, has a window, a priority and a list of eligible
-// courses. A cron reconciles live campaigns onto `course.offer`, which is the
-// single field every price surface already reads (cards, detail pages, cart,
-// checkout, payment records). Expiry needs no code change: the next run clears
-// the offer and the standard fee returns.
+// courses. The reconciler runs at each window's start and end and writes live
+// campaigns onto `course.offer`, the single field every price surface already
+// reads (cards, detail pages, cart, checkout, payment records). Expiry needs no
+// code change: the run at the window's end clears the offer and the standard
+// fee returns.
 //
 // Only offers this reconciler wrote are ever cleared (`offer.campaignId`), so a
 // hand-applied offer on a course is left alone.
@@ -173,6 +176,8 @@ export async function reconcileCampaignsNow(
     });
   }
 
+  await scheduleNextReconciliation(ctx, campaigns.map(toRule), now);
+
   return {
     applied: plan.apply.length,
     cleared: plan.clear.length,
@@ -180,7 +185,45 @@ export async function reconcileCampaignsNow(
   };
 }
 
-/** Run by the cron every five minutes, and right after an admin saves. */
+/**
+ * Book one run at the next moment a campaign starts or ends, and cancel any
+ * other pending run. A run reads every course, so it happens only when a price
+ * can change rather than on a timer: polling every five minutes read 2.2 GB in
+ * November 2026 and got the free-plan deployment disabled.
+ */
+async function scheduleNextReconciliation(
+  ctx: MutationCtx,
+  campaigns: CampaignRule[],
+  now: number,
+) {
+  const next = nextCampaignBoundary(campaigns, now);
+  const pending = (
+    await ctx.db.system.query("_scheduled_functions").order("desc").take(1000)
+  ).filter(
+    (job) =>
+      job.state.kind === "pending" &&
+      job.name.startsWith("promoCampaigns") &&
+      job.name.endsWith(":reconcileCampaigns"),
+  );
+
+  let alreadyBooked = false;
+  for (const job of pending) {
+    if (next !== null && job.scheduledTime === next && !alreadyBooked) {
+      alreadyBooked = true;
+      continue;
+    }
+    await ctx.scheduler.cancel(job._id);
+  }
+
+  if (next !== null && !alreadyBooked) {
+    await ctx.scheduler.runAt(next, internal.promoCampaigns.reconcileCampaigns, {});
+  }
+}
+
+/**
+ * Runs when a campaign window opens or closes, right after an admin saves, and
+ * once a day from the cron as a safety net.
+ */
 export const reconcileCampaigns = internalMutation({
   args: {},
   handler: async (ctx) => reconcileCampaignsNow(ctx),
