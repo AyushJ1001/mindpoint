@@ -101,14 +101,19 @@ function toTimestamp(value?: string): number | null {
   return Number.isFinite(time) ? time : null;
 }
 
+/** Switched on, with a discount and at least one course to put it on. */
+function canEverApply(campaign: CampaignRule): boolean {
+  if (campaign.isArchived) return false;
+  if (campaign.enabled === false) return false;
+  if (!campaign.offer) return false;
+  return (campaign.eligibleCourseIds ?? []).length > 0;
+}
+
 export function isCampaignActive(
   campaign: CampaignRule,
   now: number,
 ): boolean {
-  if (campaign.isArchived) return false;
-  if (campaign.enabled === false) return false;
-  if (!campaign.offer) return false;
-  if ((campaign.eligibleCourseIds ?? []).length === 0) return false;
+  if (!canEverApply(campaign)) return false;
 
   const start = toTimestamp(campaign.startDate);
   const end = toTimestamp(campaign.endDate);
@@ -132,9 +137,7 @@ export function nextCampaignBoundary(
 ): number | null {
   let next: number | null = null;
   for (const campaign of campaigns) {
-    if (campaign.isArchived || campaign.enabled === false) continue;
-    if (!campaign.offer) continue;
-    if ((campaign.eligibleCourseIds ?? []).length === 0) continue;
+    if (!canEverApply(campaign)) continue;
 
     const start = toTimestamp(campaign.startDate);
     const end = toTimestamp(campaign.endDate);

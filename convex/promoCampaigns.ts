@@ -30,6 +30,7 @@ import {
 // hand-applied offer on a course is left alone.
 
 const ACTOR = "campaign:reconciler";
+const BOOKING_HORIZON_MS = 30 * 24 * 60 * 60 * 1000;
 
 function toRule(campaign: Doc<"offerCampaigns">): CampaignRule {
   return {
@@ -196,12 +197,26 @@ async function scheduleNextReconciliation(
   campaigns: CampaignRule[],
   now: number,
 ) {
-  const next = nextCampaignBoundary(campaigns, now);
+  // Book at most a month ahead. Convex refuses times far in the future, and a
+  // refusal would roll back the admin save that triggered this; the daily cron
+  // books a distant boundary once it is near.
+  const boundary = nextCampaignBoundary(campaigns, now);
+  const next =
+    boundary !== null && boundary - now <= BOOKING_HORIZON_MS ? boundary : null;
+  // Only future runs. A scheduled mutation still reads as pending while it
+  // executes, so a run that is already due may be this one, and cancelling
+  // your own job throws. A due duplicate is harmless: it runs, finds the next
+  // run booked, and books nothing.
+  //
+  // The lookup covers the newest 1,000 jobs. A booking older than that is
+  // missed and a second one made for the same moment; both run, and the
+  // second finds the first one's booking, so duplicates do not compound.
   const pending = (
     await ctx.db.system.query("_scheduled_functions").order("desc").take(1000)
   ).filter(
     (job) =>
       job.state.kind === "pending" &&
+      job.scheduledTime > now &&
       job.name.startsWith("promoCampaigns") &&
       job.name.endsWith(":reconcileCampaigns"),
   );
