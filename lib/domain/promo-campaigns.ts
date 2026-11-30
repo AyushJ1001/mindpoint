@@ -101,14 +101,19 @@ function toTimestamp(value?: string): number | null {
   return Number.isFinite(time) ? time : null;
 }
 
+/** Switched on, with a discount and at least one course to put it on. */
+function canEverApply(campaign: CampaignRule): boolean {
+  if (campaign.isArchived) return false;
+  if (campaign.enabled === false) return false;
+  if (!campaign.offer) return false;
+  return (campaign.eligibleCourseIds ?? []).length > 0;
+}
+
 export function isCampaignActive(
   campaign: CampaignRule,
   now: number,
 ): boolean {
-  if (campaign.isArchived) return false;
-  if (campaign.enabled === false) return false;
-  if (!campaign.offer) return false;
-  if ((campaign.eligibleCourseIds ?? []).length === 0) return false;
+  if (!canEverApply(campaign)) return false;
 
   const start = toTimestamp(campaign.startDate);
   const end = toTimestamp(campaign.endDate);
@@ -116,6 +121,32 @@ export function isCampaignActive(
   if (end !== null && now > end) return false;
 
   return true;
+}
+
+/**
+ * The next moment after `now` at which some campaign starts or stops being
+ * active, or null when no campaign has a window still ahead. A campaign stays
+ * active through its end timestamp, so it drops out 1ms later.
+ *
+ * The reconciler runs at exactly this time instead of polling, which is what
+ * keeps it from rereading every course around the clock.
+ */
+export function nextCampaignBoundary(
+  campaigns: CampaignRule[],
+  now: number,
+): number | null {
+  let next: number | null = null;
+  for (const campaign of campaigns) {
+    if (!canEverApply(campaign)) continue;
+
+    const start = toTimestamp(campaign.startDate);
+    const end = toTimestamp(campaign.endDate);
+    for (const moment of [start, end === null ? null : end + 1]) {
+      if (moment === null || moment <= now) continue;
+      if (next === null || moment < next) next = moment;
+    }
+  }
+  return next;
 }
 
 export function campaignDiscount(

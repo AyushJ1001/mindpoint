@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   buildOfferFromCampaign,
   isCampaignActive,
+  nextCampaignBoundary,
   offerMatches,
   pickCampaignForCourse,
   planReconciliation,
@@ -254,4 +255,56 @@ test("editing only the headline or supporting line still rewrites the offer", ()
   assert.equal(plan.apply.length, 1);
   assert.equal(plan.apply[0].offer.headline, "Plan early. Start strong.");
   assert.equal(plan.apply[0].offer.offerPrice, 4000);
+});
+
+test("the next boundary is the soonest start or end still ahead", () => {
+  const live = campaign({
+    _id: "live",
+    eligibleCourseIds: ["course-1"],
+    startDate: "2026-11-01T00:00:00.000Z",
+    endDate: "2026-11-15T18:29:59.000Z",
+  });
+  const upcoming = campaign({
+    _id: "upcoming",
+    eligibleCourseIds: ["course-1"],
+    startDate: "2026-11-10T00:00:00.000Z",
+  });
+  assert.equal(
+    nextCampaignBoundary([live, upcoming], NOW),
+    Date.parse("2026-11-10T00:00:00.000Z"),
+  );
+  // A campaign is active through its end timestamp, so it drops out 1ms later.
+  assert.equal(
+    nextCampaignBoundary([live], NOW),
+    Date.parse("2026-11-15T18:29:59.000Z") + 1,
+  );
+});
+
+test("campaigns that cannot apply never schedule a run", () => {
+  const ended = campaign({
+    _id: "ended",
+    eligibleCourseIds: ["course-1"],
+    endDate: "2026-11-01T00:00:00.000Z",
+  });
+  const archived = campaign({
+    _id: "archived",
+    isArchived: true,
+    eligibleCourseIds: ["course-1"],
+    endDate: "2026-12-01T00:00:00.000Z",
+  });
+  const disabled = campaign({
+    _id: "disabled",
+    enabled: false,
+    eligibleCourseIds: ["course-1"],
+    endDate: "2026-12-01T00:00:00.000Z",
+  });
+  const noCourses = campaign({
+    _id: "no-courses",
+    endDate: "2026-12-01T00:00:00.000Z",
+  });
+  const openEnded = campaign({ _id: "open", eligibleCourseIds: ["course-1"] });
+  assert.equal(
+    nextCampaignBoundary([ended, archived, disabled, noCourses, openEnded], NOW),
+    null,
+  );
 });
