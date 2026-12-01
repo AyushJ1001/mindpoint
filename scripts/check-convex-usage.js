@@ -35,7 +35,16 @@ function readUsage() {
         timeout: 120_000,
       },
     );
-    return JSON.parse(output).metrics;
+    const usage = JSON.parse(output);
+    // Totals are only complete once Convex has finished seeding them; a
+    // partial reading would look healthy, so report it as unreadable.
+    if (usage.seedStatus !== "complete") {
+      console.error(
+        `ERROR: Convex usage is incomplete (seedStatus: ${usage.seedStatus ?? "missing"}); try again later.`,
+      );
+      process.exit(2);
+    }
+    return usage.metrics;
   } catch {
     console.error(
       "ERROR: could not read Convex usage. Is Convex still logged in? Run: npx convex login",
