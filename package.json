@@ -16,6 +16,7 @@
     "dev:convex": "convex dev",
     "doctor": "node scripts/check-root-web-app.js",
     "check:launch": "node scripts/check-launch-readiness.js",
+    "check:convex-usage": "node scripts/check-convex-usage.js",
     "test:email": "node test-resend-email.js",
     "test:email:direct": "node test-resend-direct.js",
     "test:effect-boundary": "NODE_OPTIONS='--conditions react-server' tsx --test test-effect-boundary.ts",
